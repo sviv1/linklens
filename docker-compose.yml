@@ -1,0 +1,46 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: linklens
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-linklens}
+      POSTGRES_DB: linklens
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U linklens"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: .
+    ports: ["8000:8000"]
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://linklens:${POSTGRES_PASSWORD:-linklens}@db:5432/linklens
+      READONLY_DATABASE_URL: postgresql+asyncpg://linklens_ro:${READONLY_PASSWORD:-linklens_ro}@db:5432/linklens
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  worker:
+    build: .
+    command: ["python", "-m", "app.worker"]
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://linklens:${POSTGRES_PASSWORD:-linklens}@db:5432/linklens
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      api: {condition: service_started}
+
+volumes:
+  pgdata:
