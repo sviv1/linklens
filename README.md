@@ -93,13 +93,17 @@ For every link you can see:
 - **Total clicks**
 - **Top referrers**: the site the reader clicked from, such as `linkedin.com` or `t.co`
 - **Devices**: mobile, tablet, pc or bot
-- **Countries** (when deployed behind Cloudflare)
+- **Countries**, from the `CF-IPCountry` header Cloudflare adds. Running locally, without
+  Cloudflare in front, countries show as **unknown**
 - **Daily clicks** for the last 30 days
 
 **What "referrer" means.** When someone clicks a link on a website, their browser usually tells
 the next site which page they came from (the HTTP `Referer` header). LinkLens keeps just the site
 name. Clicks with no referrer are shown as **direct**: typed or pasted links, bookmarks, email
-clients, and most mobile apps such as WhatsApp.
+clients, most mobile and desktop apps (WhatsApp, Slack, Teams), and scripts such as `curl`.
+Browsers also drop the referrer when going from an `https://` page to an `http://` link, so while
+LinkLens runs on `http://localhost`, even clicks from LinkedIn arrive as direct. On a real
+`https://` domain, clicks from websites show their source.
 
 LinkLens does not store names, email addresses or IP addresses of people who click.
 
@@ -152,7 +156,8 @@ link appears with a **Copy** button and is selected in your links list.
 to see:
 - its title, destination and short link
 - the AI summary and tags (the page shows "Reading the page…" until they're ready, and updates
-  on its own)
+  on its own). If the page can't be read, you see why, and a box to **describe the link in your
+  own words**; temporary problems also get a **Try again** button
 - total clicks and a 30-day chart
 - where clicks come from, devices, and countries
 
@@ -200,13 +205,16 @@ Your questions are answered from your **click records**. Each click has:
 
 | Field | Meaning |
 |---|---|
-| link code and destination URL | Which short link was clicked |
-| tags | The link's AI-generated topic tags |
-| time of click | When it happened |
-| referrer | The site the click came from, or empty for direct |
-| device | mobile, tablet, pc, bot or other |
-| browser | e.g. Chrome, Safari |
-| country | Two-letter country code, when available |
+| `link`, `url` | The short code and destination of the clicked link |
+| `tags` | The link's AI-generated topic tags |
+| `clicked_at` | When the click happened |
+| `source` | The site the click came from, or `direct` when none was reported |
+| `device` | mobile, tablet, pc, bot or other |
+| `browser` | e.g. Chrome, Safari |
+| `country` | Two-letter country code, or `unknown` |
+
+These come from a database view, `click_facts`, which fills in `direct` and `unknown` itself, so
+the AI never has to remember to label missing values.
 
 ### Questions you can ask
 
@@ -260,6 +268,10 @@ to rephrase. Because every answer includes the query it ran, you can always chec
   (optional; only needed for the AI features)
 
 ### Run it
+On a company network that inspects HTTPS (for example with Netskope or Zscaler), first put your
+network's root certificate in `certs/`, as described in [`certs/README.md`](certs/README.md).
+Otherwise AI summaries fail with a certificate error.
+
 ```bash
 cp .env.example .env          # Windows: copy .env.example .env
 # edit .env: add LLM_API_KEY, or point LLM_BASE_URL at Ollama (see comments in the file)
@@ -345,15 +357,17 @@ unsafe URL · `429` rate limit exceeded (see the `Retry-After` header) · `503` 
 ## How it works
 
 ```
-            ┌──────────── POST /api/links ────────────┐
-Client ──▶  FastAPI ──▶ PostgreSQL + pgvector          │
-  │           │  ▲                                     ▼
-  │           │  └── cache-aside ── Redis ◀── XADD stream:enrich
-  │           │                        │
-  └── GET /{code} ── 302 ── XADD stream:clicks
-                                       │
-                         Worker (consumer groups) ──▶ PostgreSQL (clicks, enrichment)
-                                       └──▶ LLM API (summaries, tags, embeddings)
+Browser ──▶ web (nginx :3000) ── /api ──▶ API (FastAPI :8000) ──▶ PostgreSQL + pgvector
+   │                                         │   ▲
+   │                                         │   └── cache-aside ──┐
+   └──── GET /{code} ──────────────────────▶ API ── 302             ▼
+                                             │                    Redis
+                                             └── XADD ──▶ stream:clicks / stream:enrich
+                                                                    │
+                                    Worker (consumer groups) ◀──────┘
+                                      ├──▶ PostgreSQL (clicks, summaries, embeddings)
+                                      ├──▶ target web pages (safe fetch)
+                                      └──▶ AI provider (OpenAI or Ollama)
 ```
 
 Three parts:
@@ -384,6 +398,14 @@ A redirect never waits for a database write or an AI call.
 | **Page content treated as untrusted** | The enrichment prompt tells the model to ignore instructions in the page, and output is length-capped and stored as plain text. |
 | **Fixed-window rate limiting, proxy headers trusted only when configured** | One Redis round trip per request. Client-supplied headers are ignored by default because they're spoofable; with `TRUST_PROXY_HEADERS=true` the API reads `X-Real-IP`, which the web app's nginx overwrites, so each visitor gets their own limit instead of sharing the proxy's. |
 | **nginx proxies `/api`** | The browser sees one origin, so no CORS configuration is needed. |
+| **Failures classified as permanent or temporary** | A 403 or 404 won't fix itself, so those links are marked `blocked` and not retried; timeouts and server errors are `failed` and retried. Each gets a plain-language reason in the UI. |
+| **No browser disguise** | The fetcher identifies itself as a bot with a contact URL. Sites that block bots are respected; the owner can describe the link instead. |
+| **Link-preview metadata first** | `og:title` / `og:description` are read before body text, so pages built mostly by JavaScript still get a useful summary. |
+| **Pre-labelled analytics view** | `click_facts` exposes `source` and `country` with `direct` / `unknown` already filled in, so smaller models write simpler, correct SQL. |
+| **One self-correction attempt** | If a generated query fails in the database, the model sees the error and retries once. Guard rejections are never retried. |
+| **Plain-English answer from the rows** | A second AI call explains the actual result in a sentence; if it fails, the table is still shown. |
+| **Trust extra CAs instead of disabling TLS checks** | On networks with HTTPS inspection, the network's root certificate is added to the trusted set; verification stays on. |
+| **Self-healing schema** | Startup adds new columns and resizes the embedding column when `EMBED_DIM` changes, queuing affected links for re-summarising. |
 
 ---
 
@@ -407,6 +429,8 @@ locust -f loadtest/locustfile.py --host http://localhost:8000 --headless -u 50 -
 ```bash
 pytest -q
 ```
+Unit tests cover base62 codes, URL safety (including private and IPv4-mapped addresses), the
+SQL guard, and how page-fetch failures are classified.
 CI runs the test suite on every push (GitHub Actions).
 
 ---
@@ -424,6 +448,12 @@ CI runs the test suite on every push (GitHub Actions).
   port 8000 is also published for redirects, so a caller hitting it directly could set `X-Real-IP` to dodge
   rate limits. In production, expose only the proxy.
 - **Country analytics** relies on the `CF-IPCountry` header, so it is only populated behind Cloudflare.
+  A GeoIP lookup would work without it once the app is public.
+- **Referrers locally:** on `http://localhost`, browsers send no referrer from `https://` sites, so
+  most clicks show as direct until LinkLens runs on an `https://` domain.
+- **Bot-protected sites** can't be summarised automatically; the owner's description is used instead.
+- **Small local models** occasionally misread analytics questions; the self-correction step and the
+  visible query help, and a larger model helps more.
 - **Sequential codes are guessable.** Fine for a shortener, but a keyed permutation would hide link volume.
 
 ## History
