@@ -6,3 +6,5 @@ venv/
 .env
 .idea/
 .vscode/
+node_modules/
+web/dist/

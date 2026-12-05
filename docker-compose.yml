@@ -28,6 +28,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://linklens:${POSTGRES_PASSWORD:-linklens}@db:5432/linklens
       READONLY_DATABASE_URL: postgresql+asyncpg://linklens_ro:${READONLY_PASSWORD:-linklens_ro}@db:5432/linklens
       REDIS_URL: redis://redis:6379/0
+      TRUST_PROXY_HEADERS: "true"   # the web container's nginx sets X-Real-IP
     depends_on:
       db: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -39,6 +40,12 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://linklens:${POSTGRES_PASSWORD:-linklens}@db:5432/linklens
       REDIS_URL: redis://redis:6379/0
+    depends_on:
+      api: {condition: service_started}
+
+  web:
+    build: ./web
+    ports: ["3000:80"]
     depends_on:
       api: {condition: service_started}
 

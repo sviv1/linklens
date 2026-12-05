@@ -32,5 +32,9 @@ class LinkOut(BaseModel):
     enrichment_status: str
 
 
+class LinkListItem(LinkOut):
+    clicks: int
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500)

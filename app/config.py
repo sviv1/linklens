@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     cache_ttl_seconds: int = 3600
     create_rate_limit_per_minute: int = 30
     ai_rate_limit_per_minute: int = 10
+    # Set true only when the API sits behind a proxy you control (e.g. the web UI's nginx),
+    # which overwrites X-Real-IP with the real client address.
+    trust_proxy_headers: bool = False
 
     # Any OpenAI-compatible API works (OpenAI, Ollama, vLLM, ...).
     llm_base_url: str = DEFAULT_LLM_BASE_URL

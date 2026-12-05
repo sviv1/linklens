@@ -16,7 +16,7 @@ from app.bootstrap import init_db
 from app.config import settings
 from app.db import get_session
 from app.models import Click, Link
-from app.schemas import AskRequest, LinkCreate, LinkOut
+from app.schemas import AskRequest, LinkCreate, LinkListItem, LinkOut
 from app.sql_guard import UnsafeQueryError
 from app.url_safety import UnsafeURLError, assert_resolves_public, validate_url
 
@@ -123,6 +123,26 @@ async def create_link(body: LinkCreate, request: Request, session: AsyncSession 
     await cache.set_url(link.code, link.url, _cache_ttl(link.expires_at))
     await events.publish_enrich(link.id)
     return _to_out(link)
+
+
+@app.get("/api/links", response_model=list[LinkListItem])
+async def list_links(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    session: AsyncSession = Depends(get_session),
+) -> list[LinkListItem]:
+    """Newest links first, each with its total click count (one grouped query, no N+1)."""
+    clicks = func.count(Click.id).label("clicks")
+    stmt = (
+        select(Link, clicks)
+        .outerjoin(Click, Click.link_id == Link.id)
+        .group_by(Link.id)
+        .order_by(Link.created_at.desc(), Link.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = (await session.execute(stmt)).all()
+    return [LinkListItem(**_to_out(link).model_dump(), clicks=count) for link, count in rows]
 
 
 @app.get("/api/links/{code}", response_model=LinkOut)
