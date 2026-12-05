@@ -159,8 +159,9 @@ to see:
 **Search.** Describe what a link was about, for example *"systems that keep working when servers
 crash"*. Results are ranked by how closely they match, and selecting one opens it in Links.
 
-**Ask.** Type a question about your clicks, or pick one of the example questions. The answer
-appears as a table, with **See the query LinkLens ran** underneath so you can check it.
+**Ask.** Type a question about your clicks, or pick one of the example questions. You get a
+plain-English answer, a table of results, and **How this was worked out** underneath, with the
+query LinkLens ran.
 
 ![Ask view: a plain-English question answered as a table, with the generated query](docs/screenshots/ui-ask.png)
 
@@ -188,8 +189,11 @@ still work; links are marked `skipped` for enrichment and the AI endpoints retur
 
 ## Asking questions in plain English
 
-Send a question to `POST /api/analytics/ask`. LinkLens returns the answer, a one-line
-explanation, and the exact query it ran, so you can check how the answer was worked out.
+Send a question to `POST /api/analytics/ask`. LinkLens returns a one- or two-sentence answer in
+plain English, the result table, and how it was worked out (a short explanation plus the exact
+query), so you can check it. Missing values are labelled: clicks without a referrer show as
+**direct**, and clicks without a country as **unknown**. "Which" and "most" questions return a
+ranked breakdown with each row's share, not just the top row.
 
 ### What it knows about
 Your questions are answered from your **click records**. Each click has:
@@ -225,10 +229,12 @@ Where does most of my traffic come from?
 ```
 Query LinkLens generates and runs:
 ```sql
-SELECT COALESCE(referrer_domain, 'direct') AS source, COUNT(*) AS clicks
+SELECT source, COUNT(*) AS clicks,
+       ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 1) AS share_percent
 FROM click_facts
 GROUP BY source
 ORDER BY clicks DESC
+LIMIT 10
 ```
 
 ### What it can't answer
@@ -240,8 +246,9 @@ ORDER BY clicks DESC
 - **Changes.** It can only read. "Delete my old links" or "reset my stats" is refused.
 - **Very large or slow queries.** Answers are capped at 200 rows and must finish within 3 seconds.
 
-AI-generated queries can occasionally misread a question. Because every answer includes the
-query it ran, you can always check it.
+AI-generated queries can occasionally misread a question. If a generated query fails, LinkLens
+shows the model the database's error once so it can correct itself; if it still fails, you're asked
+to rephrase. Because every answer includes the query it ran, you can always check it.
 
 ---
 

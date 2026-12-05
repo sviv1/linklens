@@ -249,6 +249,10 @@ async def ask_analytics(body: AskRequest, request: Request) -> dict:
         return await nl_analytics.answer(_http(request), body.question)
     except UnsafeQueryError as exc:
         raise HTTPException(422, f"Generated query was rejected: {exc}") from exc
+    except nl_analytics.QueryFailed as exc:
+        raise HTTPException(
+            422, "LinkLens couldn't turn that into a working query. Try asking it a different way."
+        ) from exc
     except (llm.LLMUnavailable, httpx.HTTPError) as exc:
         raise HTTPException(503, "Analytics assistant is unavailable") from exc
 

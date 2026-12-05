@@ -326,7 +326,8 @@ button, input, select { font: inherit; color: inherit; }
 .chip:hover:not(:disabled) { border-color: var(--ink); }
 .answer { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .answer-q { font-family: var(--display); font-weight: 600; font-size: 1.3rem; }
-.answer-explanation { color: var(--ink-soft); }
+.answer-text { font-size: 1.12rem; max-width: 64ch; }
+.answer-explanation { color: var(--ink-soft); margin-top: 10px; }
 .table-wrap { overflow-x: auto; border-radius: 12px; background: var(--paper); }
 table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
 th, td { padding: 11px 16px; text-align: left; border-bottom: 1px solid var(--line); }

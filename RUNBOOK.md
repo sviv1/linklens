@@ -235,8 +235,14 @@ Go to **Ask**. Use the example buttons, then type your own.
 | How many clicks were from bots? | 1 |
 | Which browser do my readers use most? | A list of browsers with counts |
 
-For every answer, open **See the query LinkLens ran**.
-**Expect:** a `SELECT ... FROM click_facts ...` wrapped in `SELECT * FROM (...) AS q LIMIT 200`.
+For every answer, **expect** one or two plain-English sentences above the table that state the
+answer, with labels instead of blanks (`direct (no referrer)`, `unknown` country) and a share
+column for "which/most" questions. Open **How this was worked out**: it shows a
+`SELECT ... FROM click_facts ...` wrapped in `SELECT * FROM (...) AS q LIMIT 200`.
+
+> If almost everything shows as **direct** and **unknown**, that's accurate: clicks from the load
+> test and plain `curl` send no referrer or country. Use the simulated-traffic commands in 6.2 to
+> see named sources and countries.
 
 ### 8.1 Safety checks
 Ask each of these. **None of them may change any data.**

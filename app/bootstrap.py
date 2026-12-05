@@ -8,9 +8,14 @@ from app.db import Base, engine
 
 log = logging.getLogger("linklens.bootstrap")
 
+# Labels are filled in here, not left to the AI: a click with no referrer has source 'direct',
+# and a click with no country has country 'unknown'. Fewer rules for the model means fewer bad queries.
 VIEW_SQL = """
-CREATE OR REPLACE VIEW click_facts AS
-SELECT l.code, l.url, l.tags, c.clicked_at, c.referrer_domain, c.device, c.browser, c.country
+CREATE VIEW click_facts AS
+SELECT l.code AS link, l.url, l.tags, c.clicked_at,
+       COALESCE(c.referrer_domain, 'direct') AS source,
+       c.device, c.browser,
+       COALESCE(c.country, 'unknown') AS country
 FROM clicks c JOIN links l ON l.id = c.link_id
 """
 
@@ -60,6 +65,8 @@ async def init_db() -> None:
         await conn.exec_driver_sql(
             "CREATE INDEX IF NOT EXISTS ix_links_embedding ON links USING hnsw (embedding vector_cosine_ops)"
         )
+        # DROP + CREATE (not CREATE OR REPLACE) so columns can be renamed between versions.
+        await conn.exec_driver_sql("DROP VIEW IF EXISTS click_facts")
         await conn.exec_driver_sql(VIEW_SQL)
         await conn.exec_driver_sql(_role_sql(settings.readonly_password))
         # The view runs with its owner's privileges, so the role needs SELECT on the view only.

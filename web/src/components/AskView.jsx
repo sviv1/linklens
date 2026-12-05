@@ -8,10 +8,21 @@ const SUGGESTIONS = [
   "Which countries click my links most?",
 ];
 
-const formatCell = (value) => {
-  if (value === null || value === undefined) return "—";
-  if (Array.isArray(value)) return value.join(", ");
-  if (typeof value === "number") return value.toLocaleString();
+// Readable labels for missing values, based on what the column holds.
+const emptyLabel = (column) => {
+  const c = column.toLowerCase();
+  if (c.includes("referrer") || c.includes("source")) return "direct (no referrer)";
+  if (c.includes("country")) return "unknown";
+  return "none";
+};
+
+const formatCell = (value, column) => {
+  if (value === null || value === undefined || value === "") return emptyLabel(column);
+  if (Array.isArray(value)) return value.length ? value.join(", ") : "none";
+  if (typeof value === "number") {
+    const text = value.toLocaleString(undefined, { maximumFractionDigits: 1 });
+    return /percent|share|pct/i.test(column) ? `${text}%` : text;
+  }
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
     return new Date(value).toLocaleString();
   }
@@ -95,7 +106,7 @@ export default function AskView() {
       {answer && (
         <section className="answer" aria-live="polite">
           <p className="answer-q">{asked}</p>
-          {answer.explanation && <p className="answer-explanation">{answer.explanation}</p>}
+          {answer.answer && <p className="answer-text">{answer.answer}</p>}
 
           {answer.rows.length === 0 ? (
             <p className="muted">No clicks match that question yet.</p>
@@ -115,7 +126,7 @@ export default function AskView() {
                   {answer.rows.map((row, i) => (
                     <tr key={i}>
                       {columns.map((c) => (
-                        <td key={c} className={typeof row[c] === "number" ? "num" : ""}>{formatCell(row[c])}</td>
+                        <td key={c} className={typeof row[c] === "number" ? "num" : ""}>{formatCell(row[c], c)}</td>
                       ))}
                     </tr>
                   ))}
@@ -125,7 +136,8 @@ export default function AskView() {
           )}
 
           <details className="sql">
-            <summary>See the query LinkLens ran</summary>
+            <summary>How this was worked out</summary>
+            {answer.explanation && <p className="answer-explanation">{answer.explanation}</p>}
             <pre><code>{answer.sql}</code></pre>
           </details>
         </section>
