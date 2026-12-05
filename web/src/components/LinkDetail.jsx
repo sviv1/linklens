@@ -9,8 +9,51 @@ const MAX_POLLS = 20;
 const ENRICHMENT_NOTES = {
   pending: "Reading the page to write a summary and tags…",
   skipped: "AI summaries are off. Add an AI provider in .env to turn them on.",
-  failed: "Couldn't read this page. Some sites block automated visitors.",
+  failed: "Couldn't summarize this page.",
+  blocked: "LinkLens can't read this page.",
 };
+
+function DescriptionForm({ code, initial, onSaved, onCancel }) {
+  const [text, setText] = useState(initial || "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const save = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api.setDescription(code, text.trim());
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="describe" onSubmit={save}>
+      <label htmlFor={`desc-${code}`}>Describe this link in your own words</label>
+      <textarea
+        id={`desc-${code}`}
+        rows={3}
+        maxLength={1000}
+        placeholder="e.g. Marvel's guide to Avengers: Doomsday: cast, release date and what's confirmed so far."
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <p className="hint">LinkLens tags it and uses it for search, so the link stays findable.</p>
+      <div className="describe-actions">
+        <button type="submit" className="btn btn-primary" disabled={busy || text.trim().length < 10}>
+          {busy ? "Saving…" : "Save description"}
+        </button>
+        {onCancel && <button type="button" className="btn btn-quiet" onClick={onCancel}>Cancel</button>}
+      </div>
+      {error && <p className="message message-error">{error}</p>}
+    </form>
+  );
+}
 
 const hostOf = (url) => {
   try {
@@ -27,6 +70,23 @@ export default function LinkDetail({ code, onChanged }) {
   const [link, setLink] = useState(null);
   const [stats, setStats] = useState(null);
   const [error, setError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState("");
+  const [editing, setEditing] = useState(false);
+
+  const retry = async () => {
+    setRetrying(true);
+    setRetryError("");
+    try {
+      await api.retryEnrichment(code);
+      setReloadKey((k) => k + 1);  // restart loading and polling
+    } catch (err) {
+      setRetryError(err.message);
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -57,7 +117,7 @@ export default function LinkDetail({ code, onChanged }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [code, onChanged]);
+  }, [code, onChanged, reloadKey]);
 
   if (error) return <p className="message message-error pad">{error}</p>;
   if (!link || !stats) return <p className="muted pad">Loading…</p>;
@@ -81,10 +141,38 @@ export default function LinkDetail({ code, onChanged }) {
 
       <section className="detail-section">
         <h3>Summary</h3>
-        {link.summary ? <p className="summary">{link.summary}</p> : (
+        {link.summary ? <p className="summary">{link.summary}</p> : !link.enrichment_error && (
           <p className={`muted ${link.enrichment_status === "pending" ? "is-pending" : ""}`}>
             {ENRICHMENT_NOTES[link.enrichment_status] || "No summary yet."}
           </p>
+        )}
+        {link.summary && link.user_description && link.summary === link.user_description.slice(0, 600) && (
+          <p className="hint">From your description.</p>
+        )}
+        {link.enrichment_error && (link.enrichment_status === "failed" || link.enrichment_status === "blocked") && (
+          <p className="reason">{link.enrichment_error}</p>
+        )}
+        {link.enrichment_status === "failed" && (
+          <button type="button" className="btn btn-quiet retry" onClick={retry} disabled={retrying}>
+            {retrying ? "Trying again…" : "Try again"}
+          </button>
+        )}
+        {retryError && <p className="message message-error">{retryError}</p>}
+        {(editing || ((link.enrichment_status === "failed" || link.enrichment_status === "blocked") && !link.user_description)) && (
+          <DescriptionForm
+            code={code}
+            initial={link.user_description}
+            onCancel={editing ? () => setEditing(false) : null}
+            onSaved={() => {
+              setEditing(false);
+              setReloadKey((k) => k + 1);
+            }}
+          />
+        )}
+        {!editing && link.user_description && (
+          <button type="button" className="link-button" onClick={() => setEditing(true)}>
+            Edit your description
+          </button>
         )}
         {link.tags && link.tags.length > 0 && (
           <ul className="tags" aria-label="Tags">

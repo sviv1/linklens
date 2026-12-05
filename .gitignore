@@ -8,3 +8,6 @@ venv/
 .vscode/
 node_modules/
 web/dist/
+certs/*.pem
+certs/*.crt
+certs/*.cer

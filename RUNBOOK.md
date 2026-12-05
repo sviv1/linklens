@@ -22,9 +22,9 @@ You need:
     ollama pull nomic-embed-text
     ```
 
-> **Important:** the embedding size (`EMBED_DIM`) is fixed into the database the first time
-> LinkLens starts. If you later switch between OpenAI (1536) and Ollama (768), reset the
-> database first (step 12, "Reset everything").
+> **Switching AI providers later** (OpenAI uses `EMBED_DIM=1536`, Ollama's `nomic-embed-text`
+> uses `768`) is handled automatically: on restart LinkLens resizes the embedding column and
+> re-summarises your existing links.
 
 ---
 
@@ -135,7 +135,19 @@ Select each link in **Your links**.
 |---|---|
 | Summary and tags appear | Enrichment works |
 | "AI summaries are off..." | No AI provider configured (expected for Option C) |
-| "Couldn't read this page..." | The site blocked the fetch, or the AI call failed. Check `docker compose logs worker --tail 30` |
+| A reason such as "... blocks automated visitors" and a description box | The site refused LinkLens (see 5.1) |
+| "... took too long" or "The AI provider didn't respond properly" with **Try again** | A temporary problem; choose **Try again**. Details: `docker compose logs worker` |
+
+### 5.1 A site that blocks automated visitors
+1. Shorten `https://www.marvel.com/articles/movies/avengers-doomsday-everything-to-know`.
+2. **Expect:** after a few seconds, "www.marvel.com blocks automated visitors, so LinkLens can't read
+   this page." and a **Describe this link in your own words** box. No **Try again** button, because
+   retrying won't change the site's answer.
+3. Type a description (at least 10 characters), for example *"Marvel's guide to Avengers: Doomsday:
+   cast, release date and confirmed details."*, and choose **Save description**.
+4. **Expect:** within a few seconds your text appears as the summary with "From your description.",
+   plus tags. **Edit your description** lets you change it.
+5. Go to **Search** and search `superhero movie`. **Expect:** the Marvel link appears.
 
 ---
 
@@ -373,6 +385,7 @@ After a reset, start again with `docker compose up --build -d`.
 | 3 | Create a link; Copy works | [ ] |
 | 4 | Custom alias and expiry work | [ ] |
 | 5 | AI summary and tags appear on their own | [ ] |
+| 5a | A blocked site shows the reason; your description makes it searchable | [ ] |
 | 6 | Redirect opens the original page; worker logs the click | [ ] |
 | 7 | Stats show sources, devices, countries and today's bar | [ ] |
 | 8 | Semantic search finds links by meaning | [ ] |
@@ -397,6 +410,8 @@ After a reset, start again with `docker compose up --build -d`.
 | Web app shows "Can't reach the LinkLens API" | The `api` service isn't running: `docker compose logs api --tail 50` |
 | Summaries stay on "Reading the page…" | The worker isn't running, or the AI call is failing: `docker compose logs worker --tail 30` |
 | Every link says "Couldn't read this page" | AI key wrong, Ollama not running, or the container has no internet access |
-| Error about embedding dimensions | `EMBED_DIM` doesn't match your model; set it correctly and reset (step 12) |
+| Error about embedding dimensions | `EMBED_DIM` doesn't match your model (768 for `nomic-embed-text`, 1536 for OpenAI). Fix it in `.env` and restart |
+| Summaries fail with `CERTIFICATE_VERIFY_FAILED ... self-signed certificate in certificate chain` | Your network inspects HTTPS (common on company laptops). Export its root certificate into `certs/` as described in `certs/README.md`, then `docker compose up -d` |
+| Summaries time out with a local model | Raise `LLM_TIMEOUT_SECONDS` in `.env`, or use a smaller model such as `llama3.2:3b` |
 | Port already in use | Another app is using 3000, 8000, 5432 or 6379. Stop it, or change the left-hand port in `docker-compose.yml` |
 | Ollama connection refused | Start Ollama, and check `LLM_BASE_URL` uses `host.docker.internal`, not `localhost` |

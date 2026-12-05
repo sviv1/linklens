@@ -3,18 +3,20 @@
 import asyncio
 import logging
 import socket
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 import httpx
 import redis.asyncio as redis
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from user_agents import parse as parse_user_agent
 
 from app import enrichment, events
+from app.fetch_errors import PageUnavailable
 from app.cache import client as redis_client
 from app.config import settings
 from app.db import SessionLocal
+from app.http_client import new_client
 from app.models import Click, Link
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -83,8 +85,13 @@ async def handle_clicks(messages: list[dict]) -> None:
 
 async def handle_enrichment(messages: list[dict], http: httpx.AsyncClient) -> None:
     for m in messages:
+        try:
+            link_id = int(m["link_id"])
+        except (KeyError, ValueError):
+            log.warning("Dropping malformed enrichment event: %s", m)
+            continue
         async with SessionLocal() as session:
-            link = await session.get(Link, int(m["link_id"]))
+            link = await session.get(Link, link_id)
             if link is None or link.enrichment_status == "done":
                 continue
             if not settings.llm_enabled:
@@ -92,10 +99,49 @@ async def handle_enrichment(messages: list[dict], http: httpx.AsyncClient) -> No
             else:
                 try:
                     await enrichment.enrich_link(http, link)
-                except Exception:
-                    log.exception("Enrichment failed for link %s", link.id)
+                    log.info("Enriched link %s (%s)", link.id, link.url)
+                except PageUnavailable as exc:
+                    # "blocked" isn't retried automatically: the site has already said no.
+                    link.enrichment_status = "blocked" if exc.permanent else "failed"
+                    link.enrichment_error = exc.message
+                    log.warning("Enrichment %s for link %s (%s): %s",
+                                link.enrichment_status, link.id, link.url, exc.message)
+                except Exception as exc:
                     link.enrichment_status = "failed"
+                    link.enrichment_error = "The AI provider didn't respond properly. Try again."
+                    log.warning("Enrichment failed for link %s (%s): %s: %s",
+                                link.id, link.url, type(exc).__name__, exc)
             await session.commit()
+
+
+async def requeue_unfinished_links() -> None:
+    """With AI on, give skipped, failed and stuck links another try whenever the worker starts."""
+    if not settings.llm_enabled:
+        return
+    stuck_before = datetime.now(timezone.utc) - timedelta(minutes=10)
+    for attempt in range(10):  # the API may still be creating tables on first start
+        try:
+            async with SessionLocal() as session:
+                rows = await session.execute(
+                    select(Link).where(
+                        or_(
+                            Link.enrichment_status.in_(["skipped", "failed"]),
+                            (Link.enrichment_status == "pending") & (Link.created_at < stuck_before),
+                        )
+                    )
+                )
+                links = rows.scalars().all()
+                for link in links:
+                    link.enrichment_status = "pending"
+                await session.commit()
+            for link in links:
+                await events.publish_enrich(link.id)
+            if links:
+                log.info("Re-queued %d link(s) for enrichment", len(links))
+            return
+        except Exception as exc:
+            log.info("Waiting for the database before re-queuing links (%s)", type(exc).__name__)
+            await asyncio.sleep(3)
 
 
 async def consume(stream: str, handler, batch_size: int) -> None:
@@ -118,6 +164,8 @@ async def consume(stream: str, handler, batch_size: int) -> None:
                 continue
             await handler([fields for _, fields in entries])
             await redis_client.xack(stream, GROUP, *[msg_id for msg_id, _ in entries])
+        except redis.TimeoutError:
+            continue  # an idle blocking read; nothing to process
         except Exception:
             # Unacknowledged messages stay pending and are retried on the next pass.
             log.exception("Error while consuming %s; retrying", stream)
@@ -126,7 +174,8 @@ async def consume(stream: str, handler, batch_size: int) -> None:
 
 
 async def main() -> None:
-    async with httpx.AsyncClient() as http:
+    await requeue_unfinished_links()
+    async with new_client() as http:
         await asyncio.gather(
             consume(events.CLICK_STREAM, handle_clicks, batch_size=200),
             consume(events.ENRICH_STREAM, lambda msgs: handle_enrichment(msgs, http), batch_size=5),

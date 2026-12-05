@@ -44,6 +44,12 @@ export const api = {
   createLink: (body) => request("/api/links", { method: "POST", body: JSON.stringify(body) }),
   listLinks: (limit = 100) => request(`/api/links?limit=${limit}`),
   getLink: (code) => request(`/api/links/${encodeURIComponent(code)}`),
+  retryEnrichment: (code) => request(`/api/links/${encodeURIComponent(code)}/enrich`, { method: "POST" }),
+  setDescription: (code, description) =>
+    request(`/api/links/${encodeURIComponent(code)}/description`, {
+      method: "PUT",
+      body: JSON.stringify({ description }),
+    }),
   getStats: (code) => request(`/api/links/${encodeURIComponent(code)}/stats`),
   search: (q, limit = 10) => request(`/api/search?q=${encodeURIComponent(q)}&limit=${limit}`),
   ask: (question) =>

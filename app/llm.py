@@ -27,7 +27,7 @@ async def chat_json(http: httpx.AsyncClient, system: str, user: str) -> dict:
             "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         },
-        timeout=30,
+        timeout=settings.llm_timeout_seconds,
     )
     resp.raise_for_status()
     content = resp.json()["choices"][0]["message"]["content"]
@@ -45,7 +45,7 @@ async def embed(http: httpx.AsyncClient, text: str) -> list[float]:
         f"{settings.llm_base_url}/embeddings",
         headers=_headers(),
         json={"model": settings.embed_model, "input": text[:8000]},
-        timeout=30,
+        timeout=settings.llm_timeout_seconds,
     )
     resp.raise_for_status()
     vector = resp.json()["data"][0]["embedding"]

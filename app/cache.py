@@ -2,7 +2,15 @@ import redis.asyncio as redis
 
 from app.config import settings
 
-client = redis.from_url(settings.redis_url, decode_responses=True)
+# socket_timeout must be longer than the worker's 5-second blocking XREADGROUP, or an idle
+# stream looks like a dead connection and raises TimeoutError.
+client = redis.from_url(
+    settings.redis_url,
+    decode_responses=True,
+    socket_timeout=30,
+    socket_connect_timeout=5,
+    health_check_interval=30,
+)
 
 
 def _key(code: str) -> str:

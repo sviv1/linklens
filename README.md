@@ -9,8 +9,8 @@ lets you find links by meaning, and answers questions about your traffic in plai
 - **Semantic search**: find links by what they're about, not by exact words
 - **Plain-English analytics**: ask "Which links got the most mobile clicks this week?" and get an answer
 
-> **Status:** the API is complete. A web dashboard is the next milestone; for now you use
-> LinkLens through the interactive API page at `http://localhost:8000/docs`.
+LinkLens comes with a web app at `http://localhost:3000` and a REST API with interactive docs
+at `http://localhost:8000/docs`.
 
 ---
 
@@ -18,9 +18,11 @@ lets you find links by meaning, and answers questions about your traffic in plai
 
 - [A typical week with LinkLens](#a-typical-week-with-linklens)
 - [Features](#features)
+- [Using the web app](#using-the-web-app)
 - [Where AI is used](#where-ai-is-used)
 - [Asking questions in plain English](#asking-questions-in-plain-english)
 - [Getting started](#getting-started)
+- [Runbook: test every feature step by step](RUNBOOK.md)
 - [API reference](#api-reference)
 - [How it works](#how-it-works)
 - [Design decisions](#design-decisions)
@@ -109,6 +111,15 @@ Shortly after you save a link, LinkLens visits the page in the background and ad
 
 You see these whenever you look up the link, so you know what it is without opening it.
 
+**When a page can't be read.** Some sites block automated visitors (many big brand, news and
+shopping sites do), and some links aren't web pages at all (PDFs, videos). LinkLens then shows the
+reason in plain language, for example *"www.marvel.com blocks automated visitors"*, and offers a
+box to **describe the link in your own words**. Your description becomes the summary, gets tagged,
+and makes the link searchable. Temporary problems such as timeouts get a **Try again** button and
+are retried automatically when the worker restarts; permanent ones (blocked, missing pages) aren't
+retried, because the site has already said no. LinkLens doesn't disguise itself as a browser to get
+around a site's bot protection.
+
 ### Semantic search
 Search your saved links by what they're about. *"systems that survive server crashes"* finds an
 article titled "How Kafka Handles Failures", because LinkLens compares meanings rather than
@@ -123,6 +134,38 @@ Ask questions about your click data in everyday language. See
 - Optional check against Google Safe Browsing for known malware and phishing.
 - A configurable domain blocklist.
 - Per-visitor rate limits on creating links and on the AI features.
+
+---
+
+## Using the web app
+
+Open **http://localhost:3000** after starting LinkLens.
+
+![Links view: a link's summary, tags, 30-day click chart, and where clicks come from](docs/screenshots/ui-links.png)
+*Shown with sample data.*
+
+**Shorten a link.** Paste a long link into the box at the top and choose **Shorten link**.
+Open **Custom alias or expiry** to pick your own alias or set an expiry date. The new short
+link appears with a **Copy** button and is selected in your links list.
+
+**Links.** The left column lists your links, newest first, with their click counts. Select one
+to see:
+- its title, destination and short link
+- the AI summary and tags (the page shows "Reading the page…" until they're ready, and updates
+  on its own)
+- total clicks and a 30-day chart
+- where clicks come from, devices, and countries
+
+**Search.** Describe what a link was about, for example *"systems that keep working when servers
+crash"*. Results are ranked by how closely they match, and selecting one opens it in Links.
+
+**Ask.** Type a question about your clicks, or pick one of the example questions. The answer
+appears as a table, with **See the query LinkLens ran** underneath so you can check it.
+
+![Ask view: a plain-English question answered as a table, with the generated query](docs/screenshots/ui-ask.png)
+
+The web app starts in your system's light or dark setting. Use the sun/moon button in the top
+right to switch; your choice is remembered in this browser. It also works on phones.
 
 ---
 
@@ -215,8 +258,19 @@ cp .env.example .env          # Windows: copy .env.example .env
 # edit .env: add LLM_API_KEY, or point LLM_BASE_URL at Ollama (see comments in the file)
 docker compose up --build
 ```
-Open **http://localhost:8000/docs**. Each endpoint has a **Try it out** button: fill in the
-fields and click **Execute**.
+Then open:
+- **http://localhost:3000**: the web app
+- **http://localhost:8000/docs**: interactive API docs. Each endpoint has a **Try it out** button.
+
+### Working on the web app
+To change the UI with instant reload, keep the backend running in Docker and start Vite:
+```bash
+cd web
+npm install
+npm run dev        # http://localhost:5173, forwards /api to http://localhost:8000
+```
+
+To test every feature end to end, follow the **[runbook](RUNBOOK.md)**.
 
 ### Try it with curl
 ```bash
@@ -250,11 +304,14 @@ All settings live in `.env`:
 | `LLM_BASE_URL` | OpenAI | Any OpenAI-compatible API (e.g. Ollama at `http://host.docker.internal:11434/v1`) |
 | `LLM_API_KEY` | empty | API key; can be empty for local models |
 | `LLM_MODEL` | `gpt-4o-mini` | Model for summaries, tags and analytics |
-| `EMBED_MODEL` / `EMBED_DIM` | `text-embedding-3-small` / `1536` | Embedding model and its vector size |
+| `EMBED_MODEL` / `EMBED_DIM` | `text-embedding-3-small` / `1536` | Embedding model and its vector size. Changing it later is handled on restart: the column is resized and existing links are re-summarised |
+| `LLM_TIMEOUT_SECONDS` | `120` | How long to wait for each AI call |
 | `SAFE_BROWSING_API_KEY` | empty | Enables Google Safe Browsing checks |
 | `BLOCKED_DOMAINS` | empty | Comma-separated domains to refuse |
 | `CREATE_RATE_LIMIT_PER_MINUTE` | `30` | Link creations per visitor per minute |
 | `AI_RATE_LIMIT_PER_MINUTE` | `10` | Searches and questions per visitor per minute |
+| `EXTRA_CA_DIR` | `/certs` | Extra root certificates to trust (mounted from `./certs`), for networks with a TLS-inspecting proxy |
+| `TRUST_PROXY_HEADERS` | `false` (`true` in Docker Compose) | Read the visitor's IP from `X-Real-IP` set by the web app's nginx |
 
 ---
 
@@ -263,9 +320,12 @@ All settings live in `.env`:
 | Method | Path | Description |
 |---|---|---|
 | `POST` | `/api/links` | Create a short link. Body: `url`, optional `alias`, optional `expires_in_days` |
+| `GET` | `/api/links?limit=50&offset=0` | Your links, newest first, each with its click count |
 | `GET` | `/{code}` | Redirect to the original URL (302); `410` if expired |
 | `GET` | `/api/links/{code}` | Link details, including AI title, summary, tags and enrichment status |
 | `GET` | `/api/links/{code}/stats` | Click analytics |
+| `POST` | `/api/links/{code}/enrich` | Try the AI summary again |
+| `PUT` | `/api/links/{code}/description` | Save your own description. Body: `description` (10–1000 characters) |
 | `GET` | `/api/search?q=...&limit=10` | Semantic search over saved links |
 | `POST` | `/api/analytics/ask` | Plain-English analytics. Body: `question` |
 | `GET` | `/healthz` | Health check |
@@ -289,11 +349,15 @@ Client ──▶  FastAPI ──▶ PostgreSQL + pgvector          │
                                        └──▶ LLM API (summaries, tags, embeddings)
 ```
 
-Two processes run from the same codebase:
-- **API**: handles every request and stays fast by doing only quick work: cache lookups,
+Three parts:
+- **API** (`app/`): handles every request and stays fast by doing only quick work: cache lookups,
   small queries, and appending events to a Redis Stream.
-- **Worker**: does the slow work in the background: storing clicks in batches, fetching pages,
-  and calling the AI provider.
+- **Worker** (`app/worker.py`, same codebase): does the slow work in the background: storing clicks
+  in batches, fetching pages, and calling the AI provider.
+- **Web app** (`web/`): a React single-page app built with Vite and served by nginx, which also
+  forwards `/api` calls to the API so the browser only talks to one origin. Charts are plain SVG,
+  with no chart library, and the fonts (Bitter, DM Sans, Anonymous Pro, all under the SIL Open Font
+  License) are bundled in `web/public/fonts`, so the app works without calling a font CDN.
 
 A redirect never waits for a database write or an AI call.
 
@@ -311,7 +375,8 @@ A redirect never waits for a database write or an AI call.
 | **Manual redirect following when fetching pages** | Every hop is re-validated, so a public URL can't redirect the fetcher to an internal address such as cloud metadata at 169.254.169.254. |
 | **Four layers on plain-English analytics** | An AST guard (single SELECT, allow-listed view only, no `pg_*` or dangerous functions, row cap), a least-privilege role that can read only one view, a read-only transaction, and a 3-second statement timeout. |
 | **Page content treated as untrusted** | The enrichment prompt tells the model to ignore instructions in the page, and output is length-capped and stored as plain text. |
-| **Fixed-window rate limiting, `X-Forwarded-For` not trusted** | One Redis round trip per request; the header is client-controlled and spoofable. |
+| **Fixed-window rate limiting, proxy headers trusted only when configured** | One Redis round trip per request. Client-supplied headers are ignored by default because they're spoofable; with `TRUST_PROXY_HEADERS=true` the API reads `X-Real-IP`, which the web app's nginx overwrites, so each visitor gets their own limit instead of sharing the proxy's. |
+| **nginx proxies `/api`** | The browser sees one origin, so no CORS configuration is needed. |
 
 ---
 
@@ -341,7 +406,6 @@ CI runs the test suite on every push (GitHub Actions).
 
 ## Known limitations
 
-- **No web dashboard yet**; use `/docs` for now.
 - **Heavy load:** at 200 concurrent users on one laptop, a single API process with an uncapped Redis
   connection pool returned errors. Planned fixes: a bounded connection pool, multiple workers, and
   falling back to Postgres if Redis fails.
@@ -349,6 +413,9 @@ CI runs the test suite on every push (GitHub Actions).
   hostile DNS server could still race it.
 - **Fixed-window rate limiting** allows a burst at window boundaries; a sliding window or token bucket
   would smooth it.
+- **Proxy header trust:** Docker Compose sets `TRUST_PROXY_HEADERS=true` for the web app's nginx. The API's
+  port 8000 is also published for redirects, so a caller hitting it directly could set `X-Real-IP` to dodge
+  rate limits. In production, expose only the proxy.
 - **Country analytics** relies on the `CF-IPCountry` header, so it is only populated behind Cloudflare.
 - **Sequential codes are guessable.** Fine for a shortener, but a keyed permutation would hide link volume.
 

@@ -24,6 +24,7 @@ services:
     build: .
     ports: ["8000:8000"]
     env_file: [.env]
+    volumes: ["./certs:/certs:ro"]   # optional extra CA certificates, see certs/README.md
     environment:
       DATABASE_URL: postgresql+asyncpg://linklens:${POSTGRES_PASSWORD:-linklens}@db:5432/linklens
       READONLY_DATABASE_URL: postgresql+asyncpg://linklens_ro:${READONLY_PASSWORD:-linklens_ro}@db:5432/linklens
@@ -37,6 +38,7 @@ services:
     build: .
     command: ["python", "-m", "app.worker"]
     env_file: [.env]
+    volumes: ["./certs:/certs:ro"]
     environment:
       DATABASE_URL: postgresql+asyncpg://linklens:${POSTGRES_PASSWORD:-linklens}@db:5432/linklens
       REDIS_URL: redis://redis:6379/0

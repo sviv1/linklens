@@ -30,6 +30,12 @@ class LinkOut(BaseModel):
     summary: str | None
     tags: list[str] | None
     enrichment_status: str
+    enrichment_error: str | None = None
+    user_description: str | None = None
+
+
+class DescriptionUpdate(BaseModel):
+    description: str = Field(min_length=10, max_length=1000)
 
 
 class LinkListItem(LinkOut):

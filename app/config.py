@@ -27,10 +27,14 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     embed_model: str = "text-embedding-3-small"
     embed_dim: int = 1536
+    # Local models on a laptop CPU can take well over 30 s to summarise a page.
+    llm_timeout_seconds: float = 120
 
     safe_browsing_api_key: str = ""
     blocked_domains: str = ""  # comma-separated, e.g. "evil.com,phish.net"
     max_fetch_bytes: int = 2_000_000
+    # Extra root certificates to trust, e.g. a corporate proxy's root CA (see certs/README.md).
+    extra_ca_dir: str = "/certs"
 
     @property
     def llm_enabled(self) -> bool:

@@ -15,8 +15,9 @@ from app import base62, cache, events, llm, nl_analytics, rate_limit
 from app.bootstrap import init_db
 from app.config import settings
 from app.db import get_session
+from app.http_client import new_client
 from app.models import Click, Link
-from app.schemas import AskRequest, LinkCreate, LinkListItem, LinkOut
+from app.schemas import AskRequest, DescriptionUpdate, LinkCreate, LinkListItem, LinkOut
 from app.sql_guard import UnsafeQueryError
 from app.url_safety import UnsafeURLError, assert_resolves_public, validate_url
 
@@ -28,7 +29,7 @@ SAFE_BROWSING_URL = "https://safebrowsing.googleapis.com/v4/threatMatches:find"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
-    app.state.http = httpx.AsyncClient()
+    app.state.http = new_client()
     yield
     await app.state.http.aclose()
 
@@ -51,6 +52,8 @@ def _to_out(link: Link) -> LinkOut:
         summary=link.summary,
         tags=link.tags,
         enrichment_status=link.enrichment_status,
+        enrichment_error=link.enrichment_error,
+        user_description=link.user_description,
     )
 
 
@@ -148,6 +151,38 @@ async def list_links(
 @app.get("/api/links/{code}", response_model=LinkOut)
 async def get_link(code: str, session: AsyncSession = Depends(get_session)) -> LinkOut:
     return _to_out(await _get_link(session, code))
+
+
+@app.post("/api/links/{code}/enrich", response_model=LinkOut)
+async def retry_enrichment(code: str, request: Request, session: AsyncSession = Depends(get_session)) -> LinkOut:
+    """Queue a link for another summary attempt, e.g. after a failure."""
+    await rate_limit.enforce(request, "ai", settings.ai_rate_limit_per_minute)
+    if not settings.llm_enabled:
+        raise HTTPException(503, "AI isn't configured. Set LLM_API_KEY or LLM_BASE_URL in .env.")
+    link = await _get_link(session, code)
+    link.enrichment_status = "pending"
+    link.enrichment_error = None
+    await session.commit()
+    await events.publish_enrich(link.id)
+    return _to_out(link)
+
+
+@app.put("/api/links/{code}/description", response_model=LinkOut)
+async def set_description(
+    code: str, body: DescriptionUpdate, request: Request, session: AsyncSession = Depends(get_session)
+) -> LinkOut:
+    """Save the owner's own description. It's used for tags and search, and becomes the summary
+    when the page itself can't be read."""
+    await rate_limit.enforce(request, "ai", settings.ai_rate_limit_per_minute)
+    link = await _get_link(session, code)
+    link.user_description = body.description.strip()
+    if settings.llm_enabled:
+        link.enrichment_status = "pending"
+        link.enrichment_error = None
+    await session.commit()
+    if settings.llm_enabled:
+        await events.publish_enrich(link.id)
+    return _to_out(link)
 
 
 @app.get("/api/links/{code}/stats")
